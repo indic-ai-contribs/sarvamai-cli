@@ -10,7 +10,8 @@
 //   sarvam --approve auto "..."         # auto-approve all tool calls
 //   sarvam --model sarvam-105b "..."
 
-import { loadConfig, initConfigInteractive, Config, ApproveMode } from "../src/config.js";
+import { createRequire } from "node:module";
+import { shellSeconds, loadConfig, initConfigInteractive, Config, ApproveMode } from "../src/config.js";
 import { SarvamProvider } from "../src/providers/sarvam.js";
 import { OpenAIProvider } from "../src/providers/openai.js";
 import { startRepl, runSinglePrompt } from "../src/ui/repl.js";
@@ -25,6 +26,7 @@ interface ParsedArgs {
   temperature?: number;
   reasoningEffort?: "low" | "medium" | "high";
   help?: boolean;
+  shellTimeout?: number;
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -67,6 +69,17 @@ function parseArgs(argv: string[]): ParsedArgs {
       case "--reasoning-effort":
         args.reasoningEffort = argv[++i] as "low" | "medium" | "high";
         break;
+      case "--shell-timeout": {
+        const value = argv[++i];
+        args.shellTimeout = shellSeconds(/^\d+$/.test(value) ? Number(value) : NaN);
+        break;
+      }
+      case "--version":
+      case "-v": {
+        const pkg = createRequire(import.meta.url)("../../package.json");
+        console.log(pkg.version);
+        process.exit(0);
+      }
       case "--help":
       case "-h":
         args.help = true;
@@ -95,6 +108,8 @@ FLAGS
   -p, --provider <name>           sarvam | openai  (default: from config or env)
   -m, --model <name>              Model name (sarvam-105b, gpt-4o, ...)
       --base-url <url>            Override API base URL (OpenAI provider only)
+  -v, --version                   Print the installed version
+      --shell-timeout <seconds>   Shell timeout in whole seconds (default 120)
       --approve <mode>            auto | prompt  (default: prompt each time)
                                   auto runs side effects without asking
                                   ("never"/"always" still accepted: never=auto,
@@ -136,6 +151,7 @@ async function main() {
   }
 
   const cfg = await loadConfig({
+    shellTimeout: args.shellTimeout,
     ...(args.provider ? { provider: args.provider } : {}),
     ...(args.approve ? { approve: args.approve } : {}),
     ...(args.temperature !== undefined ? { temperature: args.temperature } : {}),
@@ -158,6 +174,7 @@ async function main() {
       temperature: cfg.temperature,
       reasoning_effort: cfg.reasoning_effort,
       approveMode: cfg.approve,
+      shellTimeoutMs: cfg.shellTimeout === undefined ? undefined : cfg.shellTimeout * 1000,
     });
   } else {
     await startRepl({
@@ -166,6 +183,7 @@ async function main() {
       temperature: cfg.temperature,
       reasoning_effort: cfg.reasoning_effort,
       approveMode: cfg.approve,
+      shellTimeoutMs: cfg.shellTimeout === undefined ? undefined : cfg.shellTimeout * 1000,
     });
   }
 }

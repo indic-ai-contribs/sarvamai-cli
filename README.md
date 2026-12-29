@@ -40,7 +40,7 @@ Sarvam ships an excellent SDK (`sarvamai` on npm/PyPI) and Agent Skills for host
   setting produced the least caution. Clearer `auto` / `prompt` spellings are now preferred;
   `never` (= `auto`) and `always` (= `prompt`) still work. An invalid value is now rejected
   instead of silently falling through.
-- **Security: the API key file is written `0600` inside a `0700` directory**, and an existing
+- **Security: on POSIX, the API key file is written `0600` inside a `0700` directory**, and an existing
   world-readable config is tightened on load.
 - Fixed: `patch` corrupted replacements containing `$&`, `` $` ``, `$'` or `$1` — a string
   replacement is `$`-interpreted by `String.replace` even when the pattern is a plain string.
@@ -48,10 +48,11 @@ Sarvam ships an excellent SDK (`sarvamai` on npm/PyPI) and Agent Skills for host
 - Fixed: repeating a tool call on a later turn was skipped as a duplicate, so "run the tests,
   fix the failure, run them again" fed the model the pre-fix result. Duplicate detection is now
   per turn.
-- Added: `run_shell` kills a command after 120s (whole process group) instead of hanging the
-  agent forever on `npm start` or `tail -f`.
+- Added `--version` and configurable shell timeouts, including Windows process tree cleanup.
+- File reads reject binary data. Interactive writes show line counts and the first differing line before replacing text.
+- Both providers report malformed tool arguments before executing any tool in the response.
 - Added: hitting the turn cap now says so instead of returning as though the task finished.
-- Added: a test suite (`npm test`, 40 tests, no new dependencies) and CI on Node 20/22,
+- Added: a test suite (`npm test`, no new dependencies) and CI on Linux and Windows with Node 20/22,
   including a pack-and-install smoke test of the published binary.
 - Docs: the README claimed approval before *any* side effect. Single-prompt mode has always
   run unattended; that is now documented rather than implied away, and it announces itself.
@@ -216,12 +217,16 @@ All flags:
   -p, --provider <name>           sarvam | openai
   -m, --model <name>              Model name (sarvam-105b, gpt-4o, ...)
       --base-url <url>            Override the API base URL (OpenAI provider only)
+  -v, --version                   Print the installed version
+      --shell-timeout <seconds>   Shell timeout in whole seconds (default 120)
       --approve <mode>            auto | prompt  (default: prompt each time)
   -t, --temperature <n>           Sampling temperature (0–2)
       --reasoning-effort <lvl>    low | medium | high  (Sarvam only)
       --init                      Create ~/.sarvam/config.json interactively
   -h, --help                      Show help
 ```
+
+Set `"shellTimeout": 300` in `~/.sarvam/config.json` or use `sarvam --shell-timeout 300` for a five-minute limit. The flag overrides the file. Both accept whole seconds from 1 to 2147483. The timeout applies to model commands and direct `!` commands. On timeout the CLI signals the process group on POSIX and requests tree termination with `taskkill /T /F` on Windows. Detached processes can survive. Check for remaining processes if cleanup reports an error.
 
 `--approve` also accepts the older `never` (= `auto`) and `always` (= `prompt`) spellings.
 
@@ -232,7 +237,7 @@ All flags:
 | `read_file` | none | Read a file (with line numbers, offset/limit paging) |
 | `write_file` | prompted in the REPL | Write/overwrite a file (creates parent dirs) |
 | `patch` | prompted in the REPL | Targeted find-and-replace edit on a file |
-| `run_shell` | prompted in the REPL | Run a shell command, return stdout+stderr (killed after 120s) |
+| `run_shell` | prompted in the REPL | Run a shell command, return stdout+stderr (default timeout 120s) |
 
 The three file tools check paths against the working directory. `run_shell` starts there
 but can access files elsewhere with your user permissions.

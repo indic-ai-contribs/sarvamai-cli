@@ -22,6 +22,7 @@ export interface ReplOpts {
   temperature?: number;
   reasoning_effort?: "low" | "medium" | "high";
   approveMode?: ApproveMode;
+  shellTimeoutMs?: number;
 }
 
 export async function startRepl(opts: ReplOpts): Promise<void> {
@@ -100,12 +101,13 @@ export async function startRepl(opts: ReplOpts): Promise<void> {
     }
   });
 
-  const approve = async (tool: string, summary: string, _detail: string): Promise<boolean> => {
+  const approve = async (tool: string, summary: string, detail: string): Promise<boolean> => {
     // Only "never"/"auto" skip the prompt. "always" previously landed here too,
     // which meant a user asking for the most cautious setting silently got no
     // prompts at all — the worst possible direction for the flag to fail in.
     if (isAutoApprove(opts.approveMode)) return true;
-    const label = summary.length > 60 ? summary.slice(0, 57) + "…" : summary;
+    if (tool === "write_file") console.log(detail);
+    const label = JSON.stringify(summary).slice(1, -1);
     const ans = await ask(`${YELLOW}▸ ${tool}: ${label} ${DIM}[y/N]${RESET} `);
     if (ans === null) return false; // stdin closed mid-prompt — decline, never assume consent
     const norm = ans.toLowerCase().trim();
@@ -132,7 +134,7 @@ export async function startRepl(opts: ReplOpts): Promise<void> {
       const result = await executeTool(
         "run_shell",
         { command },
-        { cwd: opts.cwd, approve: async () => true }
+        { cwd: opts.cwd, shellTimeoutMs: opts.shellTimeoutMs, approve: async () => true }
       );
       if (result.trim()) console.log(result.trimEnd());
       console.log("");
@@ -209,6 +211,7 @@ export async function startRepl(opts: ReplOpts): Promise<void> {
       history = await runAgent(history, trimmed, {
         provider: opts.provider,
         cwd: opts.cwd,
+        shellTimeoutMs: opts.shellTimeoutMs,
         approve,
         temperature: opts.temperature,
         reasoning_effort: opts.reasoning_effort,
@@ -282,7 +285,7 @@ export async function runSinglePrompt(
         `${DIM}unattended mode — side effects run without asking; file paths checked against ${opts.cwd}; shell commands are not sandboxed${RESET}`
       );
     }
-    const label = summary.length > 60 ? summary.slice(0, 57) + "…" : summary;
+    const label = JSON.stringify(summary).slice(1, -1);
     console.log(`${YELLOW}▸ ${tool}: ${label}${RESET}`);
     return true;
   };
@@ -291,6 +294,7 @@ export async function runSinglePrompt(
     await runAgent(history, prompt, {
       provider: opts.provider,
       cwd: opts.cwd,
+      shellTimeoutMs: opts.shellTimeoutMs,
       approve,
       temperature: opts.temperature,
       reasoning_effort: opts.reasoning_effort,

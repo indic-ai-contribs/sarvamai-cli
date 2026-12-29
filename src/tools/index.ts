@@ -5,7 +5,8 @@
 
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
-import { spawn } from "node:child_process";
+import { isUtf8 } from "node:buffer";
+import { execFile, spawn } from "node:child_process";
 import { ToolDef } from "../types.js";
 
 export type ApprovalFn = (toolName: string, summary: string, detail: string) => Promise<boolean>;
@@ -127,7 +128,12 @@ async function readFileRun(args: Record<string, unknown>, ctx: ToolCtx): Promise
       return `Error: ${p} is a directory, not a file. Use run_shell with "ls -la ${p}" to list its contents.\n\nDirectory contents:\n${listing}${entries.length > 50 ? `\n…(${entries.length - 50} more)` : ""}`;
     }
 
-    const content = await fs.readFile(abs, "utf8");
+    if (!stat.isFile()) return "Error: read_file requires a regular file.";
+    const bytes = await fs.readFile(abs);
+    if (!isUtf8(bytes) || bytes.includes(0)) {
+      return `Error: ${p} looks like a binary file (${bytes.length} bytes). Expected UTF-8 text.`;
+    }
+    const content = bytes.toString("utf8");
     const lines = content.split("\n");
     const slice = lines.slice(offset - 1, offset - 1 + limit);
     const numbered = slice.map((l, i) => `${offset + i}|${l}`).join("\n");
@@ -154,6 +160,18 @@ const writeFileDef: ToolDef = {
   },
 };
 
+function overwriteSummary(before: Buffer, after: string): string {
+  if (!isUtf8(before) || before.includes(0)) return `Overwriting a binary file (${before.length} bytes).`;
+  const lines = (text: string) => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const oldLines = lines(before.toString("utf8"));
+  const newLines = lines(after);
+  const first = oldLines.findIndex((line, i) => line !== newLines[i]);
+  const change = first < 0 && oldLines.length === newLines.length
+    ? "Content unchanged."
+    : `First difference at line ${(first < 0 ? oldLines.length : first) + 1}.`;
+  return `Overwriting ${oldLines.length} lines with ${newLines.length} lines. ${change}`;
+}
+
 async function writeFileRun(args: Record<string, unknown>, ctx: ToolCtx): Promise<string> {
   const p = String(args.path);
   const content = String(args.content);
@@ -162,10 +180,19 @@ async function writeFileRun(args: Record<string, unknown>, ctx: ToolCtx): Promis
   const abs = resolved.abs;
   const preview = content.length > 200 ? content.slice(0, 200) + `… (+${content.length - 200} chars)` : content;
 
+  let before: Buffer | undefined;
+  try {
+    if (!(await fs.stat(abs)).isFile()) return "Error: write_file requires a regular file.";
+    before = await fs.readFile(abs);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") return `Error inspecting ${p}: ${(err as Error).message}`;
+  }
+  const bytes = Buffer.byteLength(content);
+  const detail = before ? overwriteSummary(before, content) : "Creating a new file.";
   const ok = await ctx.approve(
     "write_file",
-    `Write ${content.length} bytes to ${p}`,
-    preview
+    `Write ${bytes} bytes to ${p}`,
+    `${detail}\nPreview: ${JSON.stringify(preview)}`
   );
   if (!ok) return "User declined write_file.";
 
@@ -175,8 +202,11 @@ async function writeFileRun(args: Record<string, unknown>, ctx: ToolCtx): Promis
 
   try {
     await fs.mkdir(path.dirname(abs), { recursive: true });
-    await fs.writeFile(abs, content, "utf8");
-    return `Wrote ${content.length} bytes to ${p}.`;
+    if (before && !(await fs.readFile(abs)).equals(before)) {
+      return `Error: ${p} changed during approval. Review the file again.`;
+    }
+    await fs.writeFile(abs, content, { encoding: "utf8", flag: before ? "w" : "wx" });
+    return `Wrote ${bytes} bytes to ${p}.`;
   } catch (err) {
     return `Error writing ${p}: ${(err as Error).message}`;
   }
@@ -300,11 +330,24 @@ async function runShellRun(args: Record<string, unknown>, ctx: ToolCtx): Promise
       }
     };
 
+    let escalation: NodeJS.Timeout | undefined;
     const timer = setTimeout(() => {
       timedOut = true;
+      if (!detached && child.pid) {
+        const taskkill = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+        execFile(taskkill, ["/PID", String(child.pid), "/T", "/F"], { timeout: 5000 }, (error) => {
+          if (error) {
+            child.kill();
+            child.stdout.destroy();
+            child.stderr.destroy();
+            resolve(`${out}\n[timed out. Windows process tree cleanup failed. Check for running children.]`);
+          }
+        });
+        return;
+      }
       killTree("SIGTERM");
       // Escalate if it ignores SIGTERM.
-      setTimeout(() => killTree("SIGKILL"), 5_000).unref();
+      escalation = setTimeout(() => killTree("SIGKILL"), 5_000).unref();
     }, timeoutMs);
     timer.unref();
 
@@ -312,15 +355,17 @@ async function runShellRun(args: Record<string, unknown>, ctx: ToolCtx): Promise
     child.stderr.on("data", append);
     child.on("close", (code) => {
       clearTimeout(timer);
+      clearTimeout(escalation);
       const truncated = out.length >= cap ? "\n…(truncated)" : "";
       const timeoutNote = timedOut
-        ? `\n[timed out after ${Math.round(timeoutMs / 1000)}s — process killed. Re-run with a narrower command, or run it yourself outside the agent.]`
+        ? `\n[timed out after ${Math.round(timeoutMs / 1000)}s — termination requested. Re-run with a narrower command, or run it yourself outside the agent.]`
         : "";
       const exitNote = code !== 0 && !timedOut ? `\n[exit: ${code}]` : "";
       resolve(`${out}${truncated}${timeoutNote}${exitNote}`);
     });
     child.on("error", (err) => {
       clearTimeout(timer);
+      clearTimeout(escalation);
       resolve(`Error: ${err.message}`);
     });
   });

@@ -8,11 +8,12 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         node: ["20", "22"]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,5 +42,6 @@ jobs:
       - name: The installed binary must run
         run: |
           sarvam --help | grep -q "sarvamai-cli"
+          test "$(sarvam --version)" = "$(node -p 'require("./package.json").version')"
           sarvam --approve nonsense 2>&1 | grep -q "Invalid --approve" || {
             echo "expected --approve validation to reject a bad value"; exit 1; }
