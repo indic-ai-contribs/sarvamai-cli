@@ -3,7 +3,8 @@
 // Sarvam itself is OpenAI-compatible in shape, so this also doubles as a
 // Sarvam fallback if you only have Bearer auth available.
 
-import { Message, Provider, ToolDef, StreamCallbacks, ChatCompletionDelta, ToolCallParsed } from "../types.js";
+import { finishStream } from "./tool-calls.js";
+import { Message, Provider, ToolDef, StreamCallbacks, ChatCompletionDelta } from "../types.js";
 import { parseSSE } from "../util/sse.js";
 
 export interface OpenAIProviderOpts {
@@ -108,14 +109,6 @@ export class OpenAIProvider implements Provider {
       return;
     }
 
-    const tool_calls: ToolCallParsed[] = Object.values(toolCallAcc)
-      .filter((t) => t.name)
-      .map((t) => ({
-        id: t.id ?? `call_${Math.random().toString(36).slice(2)}`,
-        name: t.name!,
-        arguments: (() => { try { return JSON.parse(t.args || "{}"); } catch { return { _raw: t.args }; } })(),
-      }));
-
-    cb.onDone({ content, tool_calls });
+    finishStream(content, toolCallAcc, cb);
   }
 }

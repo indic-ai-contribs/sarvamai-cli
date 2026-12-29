@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseSSE } from "../src/util/sse.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -24,10 +24,10 @@ function inFakeHome(code: string): string {
   return home;
 }
 
-describe("config file permissions", () => {
+describe("config file permissions", { skip: process.platform === "win32" && "POSIX file modes" }, () => {
   test("saveConfig writes the API key 0600 in a 0700 directory", async () => {
     const home = inFakeHome(`
-      const { saveConfig } = await import(${JSON.stringify(CONFIG_JS)});
+      const { saveConfig } = await import(${JSON.stringify(pathToFileURL(CONFIG_JS).href)});
       await saveConfig({
         provider: "sarvam",
         sarvam: { apiKey: "sk_secret", model: "sarvam-105b" },
@@ -48,7 +48,7 @@ describe("config file permissions", () => {
 
   test("loadConfig tightens a pre-existing world-readable config", async () => {
     const home = inFakeHome(`
-      const { saveConfig, loadConfig } = await import(${JSON.stringify(CONFIG_JS)});
+      const { saveConfig, loadConfig } = await import(${JSON.stringify(pathToFileURL(CONFIG_JS).href)});
       const fs = await import("node:fs/promises");
       const os = await import("node:os");
       const path = await import("node:path");

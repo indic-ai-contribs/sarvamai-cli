@@ -70,7 +70,7 @@ Check the [issues](https://github.com/indic-ai-contribs/sarvamai-cli/issues) tab
 
 ## Testing
 
-Currently testing is manual — run the CLI against a real Sarvam API key and verify the tools work. A formal test suite is a welcome contribution.
+Run `npm ci` and `npm test` with Node 20 or 22. Provider tests use synthetic event streams and require no API keys. For packaging changes, install the tarball from `npm pack` in a temporary directory and check `sarvam --help` and `sarvam --version`.
 
 ## Pull request process
 

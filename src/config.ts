@@ -28,7 +28,16 @@ export function isAutoApprove(mode?: ApproveMode): boolean {
   return mode === "never" || mode === "auto";
 }
 
+// Node clamps delays above the signed 32-bit timer limit to one millisecond.
+export function shellSeconds(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 2_147_483) {
+    throw new Error("Invalid shell timeout. Use a whole number of seconds from 1 to 2147483.");
+  }
+  return value;
+}
+
 export interface Config {
+  shellTimeout?: number;
   provider: "sarvam" | "openai";
   sarvam: { apiKey: string; model: string; baseUrl?: string };
   openai: { apiKey: string; model: string; baseUrl?: string };
@@ -72,7 +81,9 @@ export async function loadConfig(overrides?: Partial<Config>): Promise<Config> {
     process.env.OPENAI_API_KEY ||
     "";
 
+  const timeout = overrides?.shellTimeout ?? file.shellTimeout;
   const cfg: Config = {
+    ...(timeout !== undefined && { shellTimeout: shellSeconds(timeout) }),
     provider,
     sarvam: {
       apiKey: sarvamApiKey,

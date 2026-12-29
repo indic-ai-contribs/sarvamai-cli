@@ -218,7 +218,7 @@ describe("run_shell", () => {
     const started = Date.now();
     const out = await executeTool(
       "run_shell",
-      { command: "sleep 30" },
+      { command: 'node -e "setTimeout(() => {}, 30000)"' },
       { ...ctx(), shellTimeoutMs: 400 }
     );
     assert.match(out, /timed out/);
@@ -240,4 +240,50 @@ describe("tool aliases", () => {
     const out = await executeTool("teleport", {}, ctx());
     assert.match(out, /Unknown tool/);
   });
+});
+
+describe("text and overwrite previews", () => {
+  test("refuses NULs and invalid UTF-8 but accepts Indic text", async () => {
+    for (const data of [Buffer.from([0, 65]), Buffer.from([0xff])]) {
+      await fs.writeFile(path.join(root, "sample.bin"), data);
+      assert.match(await executeTool("read_file", {path: "sample.bin"}, ctx()), /binary file/);
+    }
+    await fs.writeFile(path.join(root, "unicode"), "తెలుగు हिन्दी");
+    assert.match(await executeTool("read_file", {path: "unicode"}, ctx()), /తెలుగు हिन्दी/);
+  });
+
+  test("shows existing line counts and the first change only for an overwrite", async () => {
+    const previews: string[] = [];
+    const context: ToolCtx = { cwd: root, approve: async (_, __, detail) => {
+      previews.push(detail);
+      return true;
+    }};
+    await executeTool("write_file", {path: "preview", content: "a\nb\n"}, context);
+    await executeTool("write_file", {path: "preview", content: "a\nc\nd\n"}, context);
+    assert.doesNotMatch(previews[0], /overwriting/i);
+    assert.match(previews[1], /overwriting 2 lines with 3 lines.*line 2/i);
+  });
+
+  test("does not overwrite a concurrent edit", async () => {
+    const file = path.join(root, "busy");
+    await fs.writeFile(file, "before");
+    const result = await executeTool("write_file", {path: "busy", content: "new"}, {
+      cwd: root, approve: async () => { await fs.writeFile(file, "other"); return true; }
+    });
+    assert.match(result, /changed during approval/);
+    assert.equal(await fs.readFile(file, "utf8"), "other");
+  });
+});
+
+test("a timeout stops descendants that would otherwise keep running", async () => {
+  const script = "setTimeout(() => require('fs').writeFileSync('orphan-marker', 'alive'), 2200)";
+  await fs.writeFile(path.join(root, "child.cjs"), script);
+  await fs.writeFile(path.join(root, "parent.cjs"),
+    "require('child_process').spawn(process.execPath, ['child.cjs'], {stdio:'inherit'}); console.log('ready')");
+  const out = await executeTool("run_shell", {command: "node parent.cjs"}, {...ctx(), shellTimeoutMs: 1200});
+  assert.match(out, /ready/);
+  assert.match(out, /timed out/);
+  assert.doesNotMatch(out, /cleanup failed/);
+  await new Promise(resolve => setTimeout(resolve, 1800));
+  await assert.rejects(fs.stat(path.join(root, "orphan-marker")), {code: "ENOENT"});
 });
